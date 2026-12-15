@@ -77,6 +77,9 @@ public class MenuConfig extends YamlConfig {
         private ItemTemplate info = new ItemTemplate(Material.BOOK, "<#F59E0B>Как это работает", 4,
                 "<#CBD5E1>ЛКМ <#6B7280>- получить набор",
                 "<#CBD5E1>ПКМ <#6B7280>- посмотреть содержимое");
+        private ItemTemplate groups = new ItemTemplate(Material.BOOKSHELF, "<#F59E0B>Категория: <group>", 2,
+                "<#CBD5E1>ЛКМ: следующая", "<#CBD5E1>ПКМ: показать все");
+        private ItemTemplate modules = new ItemTemplate(Material.COMPARATOR, "<#F59E0B>Настройки", 6);
         @SerializedName("admin-create")
         private ItemTemplate adminCreate = new ItemTemplate(Material.EMERALD, "<#34D399>+ Новый набор", 49,
                 "<#CBD5E1>Создаст набор из твоего",
@@ -172,7 +175,6 @@ public class MenuConfig extends YamlConfig {
                 " ",
                 "<#34D399>ЛКМ <#6B7280>- получить");
         private ItemTemplate filler = new ItemTemplate(Material.BLACK_STAINED_GLASS_PANE, "<gray> ", -1);
-        /** Заглушка для пустых слотов брони и руки. */
         @SerializedName("empty-slot")
         private ItemTemplate emptySlot = new ItemTemplate(Material.LIGHT_BLUE_STAINED_GLASS_PANE, "<#6B7280>Пусто", -1);
         private ItemTemplate commands = new ItemTemplate(Material.COMMAND_BLOCK, "<#F59E0B>Дополнительно", 53,
@@ -251,6 +253,7 @@ public class MenuConfig extends YamlConfig {
         private ItemTemplate slot = new ItemTemplate(Material.COMPARATOR, "<#F59E0B>Слот в меню", 7,
                 "<#6B7280>Слот: <#CBD5E1><slot>", "<#6B7280>Порядок: <#CBD5E1><order>", " ",
                 "<#34D399>ЛКМ <#6B7280>- слот (0-53, -1 = авто)",
-                "<#34D399>ПКМ <#6B7280>- порядок при авто-раскладке");
+                "<#34D399>ПКМ <#6B7280>- порядок при авто-раскладке",
+                "<#34D399>Shift+ПКМ <#6B7280>- категория, цена и условия");
     }
 }

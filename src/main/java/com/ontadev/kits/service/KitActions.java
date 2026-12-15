@@ -29,8 +29,16 @@ public class KitActions {
     }
 
     public ClaimResult claim(Player player, Kit kit) {
+        return claim(player, kit, false);
+    }
+
+    public ClaimResult claimVoucher(Player player, Kit kit) {
+        return claim(player, kit, true);
+    }
+
+    private ClaimResult claim(Player player, Kit kit, boolean voucher) {
         Placeholders ph = Placeholders.of("name", kit.getDisplayName()).add("kit", kit.getId());
-        ClaimResult result = kitService.claim(player, kit);
+        ClaimResult result = voucher ? kitService.claimVoucher(player, kit) : kitService.claim(player, kit);
 
         switch (result) {
             case SUCCESS:
@@ -52,6 +60,24 @@ public class KitActions {
                 break;
             case NO_SPACE:
                 messages.getClaimNoSpace().send(player, ph);
+                break;
+            case LIMIT_REACHED:
+                messages.getClaimLimitReached().send(player, ph);
+                break;
+            case REQUIREMENTS:
+                messages.getClaimRequirements().send(player, ph);
+                break;
+            case PRICE_UNAVAILABLE:
+                messages.getClaimPriceUnavailable().send(player, ph);
+                break;
+            case INSUFFICIENT_FUNDS:
+                messages.getClaimInsufficientFunds().send(player, ph);
+                break;
+            case PAYMENT_UNCERTAIN:
+                messages.getClaimPaymentUncertain().send(player, ph);
+                break;
+            case STORAGE_ERROR:
+                messages.getClaimStorageError().send(player, ph);
                 break;
             case WIPE:
                 ph.add("time", wipeTime());
@@ -93,7 +119,6 @@ public class KitActions {
         try {
             player.playSound(player.getLocation(), Sound.valueOf(soundName.toUpperCase()), sounds.getVolume(), sounds.getPitch());
         } catch (IllegalArgumentException ignored) {
-            // такого звука нет - ничего не играем
         }
     }
 }

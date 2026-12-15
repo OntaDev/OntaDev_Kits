@@ -30,12 +30,17 @@ public class MenuState implements Listener {
     public static final String MAIN = "kits-main";
     public static final String PREVIEW = "kits-preview";
     public static final String EDITOR = "kits-editor";
+    public static final String SETTINGS = "kits-settings";
+    public static final String MODULES = "kits-modules";
+    public static final String TOOLS = "kits-tools";
+    public static final String RULES = "kits-rules";
 
     private final Plugin plugin;
     private final MenuManager menuManager;
     private final PlayerResolver playerResolver;
 
     private final Map<UUID, Integer> pages = new ConcurrentHashMap<>();
+    private final Map<UUID, String> groups = new ConcurrentHashMap<>();
     private final Map<UUID, String> previews = new ConcurrentHashMap<>();
     private final Map<UUID, String> editors = new ConcurrentHashMap<>();
 
@@ -53,6 +58,19 @@ public class MenuState implements Listener {
         pages.put(player, Math.max(0, page));
     }
 
+    public String group(UUID player) {
+        return groups.getOrDefault(player, "");
+    }
+
+    public void setGroup(UUID player, String group) {
+        if (group.isEmpty()) {
+            groups.remove(player);
+        } else {
+            groups.put(player, group);
+        }
+        setPage(player, 0);
+    }
+
     public String previewKit(UUID player) {
         return previews.get(player);
     }
@@ -63,6 +81,31 @@ public class MenuState implements Listener {
 
     public void openMain(Player player) {
         open(MAIN, player);
+    }
+
+    public void openRules(Player player, String kitId) {
+        if (player.hasPermission("kits.admin")) {
+            editors.put(player.getUniqueId(), kitId);
+            open(RULES, player);
+        }
+    }
+
+    public void openSettings(Player player) {
+        if (player.hasPermission("kits.admin")) {
+            open(SETTINGS, player);
+        }
+    }
+
+    public void openModules(Player player) {
+        if (player.hasPermission("kits.admin")) {
+            open(MODULES, player);
+        }
+    }
+
+    public void openTools(Player player) {
+        if (player.hasPermission("kits.admin")) {
+            open(TOOLS, player);
+        }
     }
 
     public void openPreview(Player player, String kitId) {
@@ -92,6 +135,7 @@ public class MenuState implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
         pages.remove(uuid);
+        groups.remove(uuid);
         previews.remove(uuid);
         editors.remove(uuid);
     }

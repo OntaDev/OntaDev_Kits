@@ -61,7 +61,6 @@ public final class KitLayout {
         return guiSlot >= gridStart && guiSlot < gridStart + GRID_SIZE;
     }
 
-    /** Слоты с предметами набора: сначала сетка, потом броня и рука. */
     public List<Integer> contentSlots() {
         List<Integer> slots = new ArrayList<>();
         for (int slot = gridStart; slot < gridStart + GRID_SIZE && slot < GUI_SIZE; slot++) {

@@ -8,6 +8,12 @@ import com.ontadev.kits.config.Config;
 import com.ontadev.kits.model.ClaimResult;
 import com.ontadev.kits.model.Kit;
 import com.ontadev.kits.model.KitState;
+import com.ontadev.kits.module.KitModule;
+import com.ontadev.kits.module.ModuleSettings;
+import com.ontadev.kits.module.integration.KitIntegrations;
+import com.ontadev.kits.module.integration.KitIntegrations.EconomyResult;
+import com.ontadev.kits.module.recovery.KitRecoveryModule;
+import com.ontadev.kits.storage.KitClaim;
 import com.ontadev.libs.ioc.annotation.stereotype.Service;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -27,6 +33,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.logging.Level;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -39,14 +47,21 @@ public class KitService {
     private final Config config;
     private final PlayerDataService data;
     private final WipeService wipe;
+    private final ModuleSettings modules;
+    private final KitIntegrations integrations;
+    private final KitRecoveryModule recovery;
     private final File directory;
     private final Map<String, Kit> kits = new ConcurrentHashMap<>();
 
-    public KitService(Plugin plugin, Config config, PlayerDataService data, WipeService wipe) {
+    public KitService(Plugin plugin, Config config, PlayerDataService data, WipeService wipe,
+                      ModuleSettings modules, KitIntegrations integrations, KitRecoveryModule recovery) {
         this.wipe = wipe;
         this.plugin = plugin;
         this.config = config;
         this.data = data;
+        this.modules = modules;
+        this.integrations = integrations;
+        this.recovery = recovery;
         this.directory = new File(plugin.getDataFolder(), "kits");
 
         reload();
@@ -116,6 +131,26 @@ public class KitService {
         kits.put(kit.getId(), kit);
         save(kit);
         return kit;
+    }
+
+    public synchronized boolean installNew(Kit kit) throws IOException {
+        if (!isValidId(kit.getId()) || exists(kit.getId()) || fileOf(kit).exists()) {
+            return false;
+        }
+
+        KitStorage.write(fileOf(kit), kit);
+        kits.put(kit.getId(), kit);
+        return true;
+    }
+
+    public void setImportedEnabled(Kit kit, boolean enabled) throws IOException {
+        kit.setEnabled(enabled);
+        try {
+            KitStorage.write(fileOf(kit), kit);
+        } catch (IOException failure) {
+            kit.setEnabled(false);
+            throw failure;
+        }
     }
 
     public void overwriteItems(Kit kit, Player source) {
@@ -234,22 +269,143 @@ public class KitService {
 
     /** Выдаёт набор с проверками. Только из главного потока. */
     public ClaimResult claim(Player player, Kit kit) {
-        data.refresh(player.getUniqueId(), kit.getId());
-        ClaimResult check = check(player, kit);
-        if (check != ClaimResult.SUCCESS) {
-            return check;
+        return claim(player, kit, kit.getId(), false, false);
+    }
+
+    public ClaimResult claimVoucher(Player player, Kit kit) {
+        return claim(player, kit, kit.getId(), false, true);
+    }
+
+    public ClaimResult claimStarter(Player player, Kit kit) {
+        return claim(player, kit, "@starter", true, false);
+    }
+
+    private ClaimResult claim(Player player, Kit kit, String claimId, boolean starter, boolean voucher) {
+        if (get(kit.getId()) != kit || !kit.isEnabled()) {
+            return ClaimResult.DISABLED;
+        }
+        if (!hasAccess(player, kit)) {
+            return ClaimResult.NO_PERMISSION;
+        }
+        if (wipe.isActive() && !player.hasPermission("kits.bypass.wipe")) {
+            return ClaimResult.WIPE;
         }
         if (config.isRequireSpace() && !fits(player, kit)) {
             return ClaimResult.NO_SPACE;
         }
 
-        give(player, kit);
-        data.mark(player.getUniqueId(), kit.getId());
-        return ClaimResult.SUCCESS;
+        if (!kit.getConditions().isEmpty() && (!modules.enabled(KitModule.CONDITIONS)
+                || kit.getConditions().stream().anyMatch(condition -> !integrations.matches(player, condition)))) {
+            return ClaimResult.REQUIREMENTS;
+        }
+
+        double price = kit.getPrice();
+        if (!Double.isFinite(price) || price < 0 || price > 1_000_000_000) {
+            return ClaimResult.PRICE_UNAVAILABLE;
+        }
+        if (price > 0) {
+            if (starter || voucher || !modules.enabled(KitModule.ECONOMY) || (!kit.isOneTime() && kit.getCooldown() <= 0)) {
+                return ClaimResult.PRICE_UNAVAILABLE;
+            }
+            EconomyResult quote = integrations.quote(player, price);
+            if (quote != EconomyResult.OK) {
+                return quote == EconomyResult.INSUFFICIENT ? ClaimResult.INSUFFICIENT_FUNDS : ClaimResult.PRICE_UNAVAILABLE;
+            }
+        }
+
+        try {
+            return reserveAndDeliver(player, kit, claimId, starter, voucher, price);
+        } catch (PlayerDataService.ClaimLimitReached failure) {
+            return ClaimResult.LIMIT_REACHED;
+        } catch (RuntimeException failure) {
+            plugin.getLogger().log(Level.WARNING, "Не удалось записать получение набора " + kit.getId(), failure);
+            return ClaimResult.STORAGE_ERROR;
+        }
+    }
+
+    private ClaimResult reserveAndDeliver(Player player, Kit kit, String claimId, boolean starter,
+                                          boolean voucher, double price) {
+        boolean enforce = starter || price > 0 || !player.hasPermission("kits.bypass.cooldown");
+        int limit = starter ? 0 : kit.getClaimLimit();
+        if (price > 0 && data.readClaim(player.getUniqueId(), pendingPaymentId(kit.getId())) != null) {
+            return ClaimResult.PAYMENT_UNCERTAIN;
+        }
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Long previous = data.readClaim(player.getUniqueId(), claimId);
+            if (previous != null && enforce && (starter || kit.isOneTime())) {
+                return ClaimResult.ALREADY_CLAIMED;
+            }
+            if (previous != null && enforce && kit.getCooldown() > (System.currentTimeMillis() - previous) / 1000) {
+                return ClaimResult.COOLDOWN;
+            }
+
+            KitClaim reservation = data.reserve(player.getUniqueId(), claimId, previous, limit);
+            if (reservation == null) {
+                continue;
+            }
+
+            if (price == 0) {
+                if (voucher || starter) {
+                    recovery.invalidate(player);
+                    deliverRaw(player, kit);
+                } else {
+                    give(player, kit);
+                }
+                return ClaimResult.SUCCESS;
+            }
+
+            return deliverPaid(player, kit, reservation, previous, limit > 0, price);
+        }
+
+        return ClaimResult.STORAGE_ERROR;
+    }
+
+    private ClaimResult deliverPaid(Player player, Kit kit, KitClaim reservation, Long previous, boolean limited, double price) {
+        KitClaim payment = data.reserve(player.getUniqueId(), pendingPaymentId(kit.getId()), null, 0);
+        if (payment == null) {
+            data.release(reservation, previous, limited);
+            return ClaimResult.PAYMENT_UNCERTAIN;
+        }
+
+        try {
+            EconomyResult result = integrations.debit(player, price);
+            if (result == EconomyResult.OK) {
+                recovery.invalidate(player);
+                deliverRaw(player, kit);
+                data.release(payment, null, false);
+                return ClaimResult.SUCCESS;
+            }
+            if (result == EconomyResult.INSUFFICIENT || result == EconomyResult.UNAVAILABLE) {
+                data.release(reservation, previous, limited);
+                data.release(payment, null, false);
+                return result == EconomyResult.INSUFFICIENT ? ClaimResult.INSUFFICIENT_FUNDS : ClaimResult.PRICE_UNAVAILABLE;
+            }
+        } catch (RuntimeException failure) {
+            plugin.getLogger().log(Level.WARNING, "Ошибка после начала покупки набора " + kit.getId(), failure);
+        }
+
+        plugin.getLogger().warning("Требуется сверка Vault: набор " + kit.getId()
+                + ", игрок " + player.getUniqueId() + ", попытка " + payment.getClaimedAt());
+        return ClaimResult.PAYMENT_UNCERTAIN;
+    }
+
+    public boolean settlePayment(UUID player, String kitId) {
+        return data.clearPending(player, pendingPaymentId(kitId));
+    }
+
+    private static String pendingPaymentId(String kitId) {
+        return "@payment:" + kitId;
     }
 
     /** Выдаёт набор без проверок и без записи получения. Возвращает true, если что-то упало на землю. */
     public boolean give(Player player, Kit kit) {
+        KitRecoveryModule.Snapshot snapshot = recovery.before(player, kit);
+        boolean dropped = deliverRaw(player, kit);
+        recovery.completed(player, snapshot, dropped);
+        return dropped;
+    }
+
+    private boolean deliverRaw(Player player, Kit kit) {
         PlayerInventory inventory = player.getInventory();
         boolean dropped = false;
 

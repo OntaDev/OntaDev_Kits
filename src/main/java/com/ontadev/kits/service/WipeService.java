@@ -21,8 +21,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Вайп: пока он включён, наборы не выдаются (кроме игроков с {@code kits.bypass.wipe}). Состояние лежит в БД
- * в той же области данных, что и получения, так что в GLOBAL вайп действует на все серверы БД сразу.
+ * Во время вайпа наборы доступны только с правом {@code kits.bypass.wipe}.
+ * В режиме GLOBAL серверы с общей БД используют одну запись о вайпе.
  */
 @Service
 public class WipeService {

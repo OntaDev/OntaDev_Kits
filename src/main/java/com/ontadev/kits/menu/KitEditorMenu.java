@@ -138,7 +138,6 @@ public class KitEditorMenu extends AbstractMenu {
             return true;
         }
 
-        // в слотах с содержимым двигаем свободно, кнопки обрабатывает ItemModel
         return raw >= 0 && layout().isContentSlot(raw);
     }
 
@@ -263,6 +262,10 @@ public class KitEditorMenu extends AbstractMenu {
         });
 
         put(items, cfg.getSlot(), ph, (p, e) -> {
+            if (clickOf(e) == ClickType.SHIFT_RIGHT) {
+                state.openRules(p, id);
+                return;
+            }
             if (clickOf(e).isRightClick()) {
                 prompt(p, id, messages.getPromptOrder(), "order", input -> {
                     try {
@@ -318,7 +321,7 @@ public class KitEditorMenu extends AbstractMenu {
         return items;
     }
 
-    /** Сохраняет настройку и переоткрывает редактор, чтобы заодно сохранилось содержимое. */
+    /** Закрытие окна сначала сохраняет предметы из редактора. */
     private void changed(Player player, Kit kit, String what) {
         player.closeInventory();
         kitService.save(kit);
@@ -327,10 +330,7 @@ public class KitEditorMenu extends AbstractMenu {
         state.openEditor(player, kit.getId());
     }
 
-    /**
-     * Закрывает окно, спрашивает значение в чате и применяет его. Если {@code apply} вернёт false
-     * (ввод не подошёл), редактор откроется без изменений.
-     */
+    /** Возвращает игрока в редактор даже после неверного ввода или отмены. */
     private void prompt(Player player, String kitId, Message prompt, String what, java.util.function.Predicate<String> apply) {
         player.closeInventory();
         chatInput.requestText(player, prompt, input -> {

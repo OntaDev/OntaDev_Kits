@@ -8,6 +8,8 @@ import com.ontadev.kits.config.Config;
 import com.ontadev.kits.config.MenuConfig;
 import com.ontadev.kits.config.MessageConfig;
 import com.ontadev.kits.model.Kit;
+import com.ontadev.kits.module.ModuleSettings;
+import com.ontadev.kits.module.recovery.KitRecoveryModule;
 import com.ontadev.kits.model.KitLayout;
 import com.ontadev.kits.util.TimeFormat;
 import com.ontadev.libs.config.YamlConfigLoader;
@@ -25,10 +27,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Админские операции, общие для {@code /kit} и {@code /kitadmin}. Каждый метод сам проверяет аргументы
- * и пишет отправителю, если что-то не так.
- */
 @Service
 public class KitAdminActions {
 
@@ -41,11 +39,15 @@ public class KitAdminActions {
     private final WipeService wipe;
     private final MenuState state;
     private final ConfigMigrator migrator;
+    private final ModuleSettings modules;
+    private final KitRecoveryModule recovery;
 
     public KitAdminActions(Plugin plugin, Config config, MenuConfig menuConfig, MessageConfig messages,
                            KitService kitService, KitActions actions, WipeService wipe, MenuState state,
-                           ConfigMigrator migrator) {
+                           ConfigMigrator migrator, ModuleSettings modules, KitRecoveryModule recovery) {
         this.migrator = migrator;
+        this.modules = modules;
+        this.recovery = recovery;
         this.plugin = plugin;
         this.config = config;
         this.menuConfig = menuConfig;
@@ -236,13 +238,20 @@ public class KitAdminActions {
             messages.getConfigUpdated().send(sender, Placeholders.of("count", String.valueOf(added)));
         }
 
-        // новый загрузчик читает файлы с диска, мимо кэша; адаптер Message нужен, чтобы разобрать строки
+        // При reload читаем YAML мимо кэша. MessageAdapter разбирает тексты из файлов.
         YamlConfigLoader fresh = new YamlConfigLoader(plugin.getDataFolder().toPath(),
                 Map.of(Message.class, new MessageAdapter()));
 
         config.applyFrom(fresh.loadFromClass(Config.class));
         menuConfig.applyFrom(fresh.loadFromClass(MenuConfig.class));
         messages.applyFrom(fresh.loadFromClass(MessageConfig.class));
+
+        try {
+            modules.reload();
+            recovery.clear();
+        } catch (IllegalStateException failure) {
+            new Message("<#F87171>modules.yml не прочитан, действующие переключатели сохранены.").send(sender);
+        }
 
         int count = kitService.reload();
         messages.getPluginReloaded().send(sender, Placeholders.of("count", String.valueOf(count)));

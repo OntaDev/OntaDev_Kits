@@ -12,12 +12,12 @@ import org.bukkit.inventory.ItemStack;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.TreeMap;
 
-/**
- * Читает и пишет наборы в YAML, который удобно править руками.
- */
 final class KitStorage {
 
     private KitStorage() {
@@ -38,6 +38,10 @@ final class KitStorage {
         kit.setEnabled(yaml.getBoolean("enabled", true));
         kit.setOrder(yaml.getInt("order", 0));
         kit.setSlot(yaml.getInt("slot", -1));
+        kit.setGroup(yaml.getString("group", ""));
+        kit.setPrice(yaml.getDouble("price", 0));
+        kit.setClaimLimit(Math.max(0, yaml.getInt("claim-limit", 0)));
+        kit.setConditions(yaml.getStringList("conditions"));
         kit.setCommands(new java.util.ArrayList<>(yaml.getStringList("commands")));
 
         Map<Integer, ItemStack> items = new TreeMap<>();
@@ -73,10 +77,22 @@ final class KitStorage {
         yaml.set("enabled", kit.isEnabled());
         yaml.set("order", kit.getOrder());
         yaml.set("slot", kit.getSlot());
+        yaml.set("group", kit.getGroup());
+        yaml.set("price", kit.getPrice());
+        yaml.set("claim-limit", kit.getClaimLimit());
+        yaml.set("conditions", kit.getConditions());
         yaml.set("commands", kit.getCommands());
         for (Map.Entry<Integer, ItemStack> entry : kit.getItems().entrySet()) {
             yaml.set("items." + entry.getKey(), entry.getValue());
         }
-        yaml.save(file);
+        Path path = file.toPath();
+        Files.createDirectories(path.getParent());
+        Path temporary = Files.createTempFile(path.getParent(), "kit-", ".tmp");
+        try {
+            yaml.save(temporary.toFile());
+            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
     }
 }

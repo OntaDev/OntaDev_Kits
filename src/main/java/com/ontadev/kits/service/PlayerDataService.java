@@ -5,6 +5,7 @@
 package com.ontadev.kits.service;
 
 import com.ontadev.kits.config.Config;
+import com.ontadev.kits.storage.ClaimLedger;
 import com.ontadev.kits.storage.KitClaim;
 import com.ontadev.kits.storage.KitClaimRepository;
 import com.ontadev.libs.ioc.annotation.AutoListener;
@@ -26,9 +27,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Когда игрок последний раз брал каждый набор. Данные в БД, а в памяти кэш: задержки проверяются
- * из главного потока и в БД ходить не могут. Все операции с БД идут через один фоновый поток, чтобы
- * записи шли по порядку. В GLOBAL кэш подтягивает чужие изменения при входе, по таймеру и перед выдачей.
+ * Меню читает историю выдач из кэша. Сбросы и синхронизация с БД идут в одной очереди,
+ * а при выдаче запись в БД обновляется атомарно.
  */
 @Service
 @AutoListener
@@ -36,6 +36,7 @@ public class PlayerDataService implements Listener {
 
     private final Plugin plugin;
     private final KitClaimRepository repository;
+    private final ClaimLedger ledger;
     private final String scope;
     private final boolean global;
     private final Map<UUID, Map<String, Long>> claims = new ConcurrentHashMap<>();
@@ -45,9 +46,10 @@ public class PlayerDataService implements Listener {
         return thread;
     });
 
-    public PlayerDataService(Plugin plugin, Config config, KitClaimRepository repository) {
+    public PlayerDataService(Plugin plugin, Config config, KitClaimRepository repository, ClaimLedger ledger) {
         this.plugin = plugin;
         this.repository = repository;
+        this.ledger = ledger;
         this.scope = config.getStorage().scope();
         this.global = config.getStorage().isGlobal();
 
@@ -66,29 +68,65 @@ public class PlayerDataService implements Listener {
         return map == null ? null : map.get(kitId);
     }
 
-    public void mark(UUID player, String kitId) {
-        long now = System.currentTimeMillis();
-        claims.computeIfAbsent(player, k -> new ConcurrentHashMap<>()).put(kitId, now);
-        async(() -> repository.save(new KitClaim(scope, player, kitId, now)));
+    public Long readClaim(UUID player, String kitId) {
+        KitClaim row = repository.findByKey(KitClaim.keyOf(scope, player, kitId)).orElse(null);
+        Long claimedAt = row == null ? null : row.getClaimedAt();
+
+        if (claimedAt != null) {
+            claims.computeIfAbsent(player, uuid -> new ConcurrentHashMap<>()).put(kitId, claimedAt);
+        } else {
+            Map<String, Long> kits = claims.get(player);
+            if (kits != null) {
+                kits.remove(kitId);
+            }
+        }
+        return claimedAt;
     }
 
-    /**
-     * Синхронно тянет из БД запись об одном наборе. В GLOBAL нужно перед самой выдачей, чтобы другой
-     * сервер не дал взять набор повторно. В LOCAL ничего не делает.
-     */
-    public void refresh(UUID player, String kitId) {
-        if (!global) return;
+    public KitClaim reserve(UUID player, String kitId, Long previous, int limit) {
+        long now = System.currentTimeMillis();
+        long next = previous == null ? now : Math.max(now, previous + 1);
+        KitClaim row = new KitClaim(scope, player, kitId, next);
 
-        try {
-            KitClaim claim = repository.findByKey(KitClaim.keyOf(scope, player, kitId)).orElse(null);
-            if (claim == null) {
-                Map<String, Long> map = claims.get(player);
-                if (map != null) map.remove(kitId);
-            } else {
-                claims.computeIfAbsent(player, k -> new ConcurrentHashMap<>()).put(kitId, claim.getClaimedAt());
+        if (limit > 0) {
+            ClaimLedger.Outcome outcome = ledger.reserveLimited(row, previous, limit);
+            if (outcome == ClaimLedger.Outcome.LIMIT) {
+                throw new ClaimLimitReached();
             }
-        } catch (Exception e) {
-            plugin.getLogger().warning("Не удалось обновить данные из БД: " + e.getMessage());
+            if (outcome == ClaimLedger.Outcome.CONFLICT) {
+                return null;
+            }
+        } else if (!ledger.reserve(row, previous)) {
+            return null;
+        }
+        claims.computeIfAbsent(player, uuid -> new ConcurrentHashMap<>()).put(kitId, next);
+        return row;
+    }
+
+    public void release(KitClaim reservation, Long previous, boolean limited) {
+        ledger.release(reservation, previous, limited);
+        readClaim(reservation.getPlayerUuid(), reservation.getKitId());
+    }
+
+    public boolean clearPending(UUID player, String id) {
+        Long started = readClaim(player, id);
+        if (started == null) {
+            return false;
+        }
+        KitClaim pending = new KitClaim(scope, player, id, started);
+        boolean cleared = ledger.release(pending, null);
+        readClaim(player, id);
+        return cleared;
+    }
+
+    public void importClaim(UUID player, String kitId, long timestamp) {
+        if (timestamp <= 0) {
+            return;
+        }
+
+        KitClaim row = new KitClaim(scope, player, kitId, timestamp);
+        if (ledger.reserve(row, null)) {
+            claims.computeIfAbsent(player, key -> new ConcurrentHashMap<>()).merge(kitId, timestamp, Math::max);
         }
     }
 
@@ -101,15 +139,21 @@ public class PlayerDataService implements Listener {
 
         Map<String, Long> map = claims.get(player);
         if (map != null) map.remove(kitId);
-        async(() -> repository.deleteByKey(KitClaim.keyOf(scope, player, kitId)));
+        async(() -> {
+            repository.deleteByKey(KitClaim.keyOf(scope, player, kitId));
+            repository.deleteByKey(KitClaim.keyOf(scope, player, ClaimLedger.counterKitId(kitId)));
+        });
     }
 
     public void forgetKit(String kitId) {
         claims.values().forEach(map -> map.remove(kitId));
-        async(() -> repository.deleteByKit(scope, kitId));
+        async(() -> {
+            repository.deleteByKit(scope, kitId);
+            repository.deleteByKit(scope, ClaimLedger.counterKitId(kitId));
+        });
     }
 
-    /** Данные грузим ещё до входа, в асинхронном потоке логина. */
+    /** В режиме GLOBAL загружаем историю выдач до входа игрока. */
     @EventHandler
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
         if (!global) return;
@@ -137,7 +181,7 @@ public class PlayerDataService implements Listener {
         }
     }
 
-    /** Заменяет кэш данными из БД, но не трогает локальные изменения не старше {@code keepAfter}. */
+    /** При обновлении кэша сохраняет локальные записи с отметкой времени от {@code keepAfter}, если порог задан. */
     private void applySnapshot(List<KitClaim> rows, long keepAfter) {
         Map<UUID, Map<String, Long>> fresh = new HashMap<>();
         for (KitClaim row : rows) {
@@ -163,6 +207,9 @@ public class PlayerDataService implements Listener {
                 plugin.getLogger().severe("Ошибка работы с БД: " + e.getMessage());
             }
         });
+    }
+
+    public static final class ClaimLimitReached extends RuntimeException {
     }
 
     @Shutdown

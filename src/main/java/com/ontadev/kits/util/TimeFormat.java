@@ -38,25 +38,33 @@ public final class TimeFormat {
         out.append(value).append(unit);
     }
 
-    /** Разбирает ввод: просто число это секунды, иначе части вроде {@code 1d 2h 30m} (или {@code д/ч/м/с}). -1, если не разобралось. */
+    /** Принимает секунды или запись вроде {@code 1d 2h 30m} (можно использовать д/ч/м/с). При ошибке возвращает -1. */
     public static long parse(String input) {
         if (input == null) return -1;
         String text = input.trim().toLowerCase();
         if (text.isEmpty()) return -1;
 
         if (text.matches("\\d+")) {
-            return Long.parseLong(text);
+            try {
+                return Long.parseLong(text);
+            } catch (NumberFormatException invalid) {
+                return -1;
+            }
         }
 
         Matcher matcher = PART.matcher(text);
         long total = 0;
         int consumed = 0;
         while (matcher.find()) {
-            long value = Long.parseLong(matcher.group(1));
             long multiplier = multiplier(matcher.group(2));
             if (multiplier < 0) return -1;
-            total += value * multiplier;
-            consumed += matcher.group().length();
+            try {
+                long value = Long.parseLong(matcher.group(1));
+                total = Math.addExact(total, Math.multiplyExact(value, multiplier));
+            } catch (ArithmeticException | NumberFormatException invalid) {
+                return -1;
+            }
+            consumed += matcher.group(1).length() + matcher.group(2).length();
         }
 
         if (consumed == 0 || consumed != text.replaceAll("\\s+", "").length()) {

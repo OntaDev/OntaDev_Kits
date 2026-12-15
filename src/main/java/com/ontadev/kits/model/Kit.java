@@ -41,6 +41,10 @@ public class Kit {
     private int slot = -1;
 
     private List<String> commands = new ArrayList<>();
+    private String group = "";
+    private double price;
+    private int claimLimit;
+    private List<String> conditions = new ArrayList<>();
 
     /** Слот игрока (см. {@link KitLayout}) -> предмет. */
     private Map<Integer, ItemStack> items = new TreeMap<>();

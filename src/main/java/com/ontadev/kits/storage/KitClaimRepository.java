@@ -26,7 +26,7 @@ public interface KitClaimRepository extends OrmRepository<KitClaim, String> {
     @Query("SELECT * FROM kits_claims WHERE claim_key = ?")
     Optional<KitClaim> findByKey(String key);
 
-    @Modifying("DELETE FROM kits_claims WHERE scope = ? AND player_uuid = ?")
+    @Modifying("DELETE FROM kits_claims WHERE scope = ? AND player_uuid = ? AND kit_id NOT LIKE '@payment:%'")
     void deleteByPlayer(String scope, String playerUuid);
 
     @Modifying("DELETE FROM kits_claims WHERE claim_key = ?")

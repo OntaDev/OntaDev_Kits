@@ -9,6 +9,7 @@ import com.ontadev.libs.config.YamlConfig;
 import com.ontadev.libs.ioc.annotation.stereotype.Config;
 import com.ontadev.libs.message.Message;
 import lombok.Getter;
+import lombok.Setter;
 
 @Config
 @Getter
@@ -45,6 +46,7 @@ public class MessageConfig extends YamlConfig {
     Message emptyInventory = new Message(ERR + "Твой инвентарь пуст - сохранять нечего");
 
     @SerializedName("kit-claimed")
+    @Setter
     Message kitClaimed = new Message(OK + "Ты получил набор <#34D399><name>");
 
     @SerializedName("kit-given")
@@ -84,9 +86,11 @@ public class MessageConfig extends YamlConfig {
     Message wipeStatus = new Message(OK + "Вайп: <#FBBF24><time>");
 
     @SerializedName("wipe-countdown")
+    @Setter
     Message wipeCountdown = new Message("<#F59E0B>⚠ Вайп: наборы откроются через <#FBBF24><time>");
 
     @SerializedName("wipe-broadcast")
+    @Setter
     Message wipeBroadcast = new Message("<#4B5563>[<#F59E0B>Kits<#4B5563>] <#CBD5E1>До открытия наборов после вайпа: <#FBBF24><time>");
 
     @SerializedName("wipe-ended")
@@ -157,6 +161,24 @@ public class MessageConfig extends YamlConfig {
 
     @SerializedName("help-header")
     Message helpHeader = new Message("<#4B5563>[<#F59E0B>Kits<#4B5563>] <#CBD5E1>Доступные команды:");
+
+    @SerializedName("claim-limit-reached")
+    private Message claimLimitReached = new Message("<#F87171>Лимит получений этого набора исчерпан.");
+
+    @SerializedName("claim-requirements")
+    private Message claimRequirements = new Message("<#F87171>Не выполнены условия этого набора.");
+
+    @SerializedName("claim-price-unavailable")
+    private Message claimPriceUnavailable = new Message("<#F87171>Сейчас нельзя купить этот набор.");
+
+    @SerializedName("claim-insufficient-funds")
+    private Message claimInsufficientFunds = new Message("<#F87171>Недостаточно игровой валюты.");
+
+    @SerializedName("claim-payment-uncertain")
+    private Message claimPaymentUncertain = new Message("<#F87171>Результат списания не подтверждён. Не повторяйте покупку и обратитесь к администратору.");
+
+    @SerializedName("claim-storage-error")
+    private Message claimStorageError = new Message("<#F87171>Не удалось проверить выдачу набора. Попробуйте позже.");
 
     @Override
     public String getFileName() {

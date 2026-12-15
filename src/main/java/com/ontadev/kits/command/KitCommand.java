@@ -126,7 +126,7 @@ public class KitCommand extends AbstractCommand {
 
         Player player = admin.playerOf(sender);
         if (player != null) {
-            actions.claim(player, kit);
+            claimOrPreview(player, kit);
         }
     }
 
@@ -153,7 +153,7 @@ public class KitCommand extends AbstractCommand {
         Kit kit = admin.findKit(sender, args, 0);
         Player player = kit == null ? null : admin.playerOf(sender);
         if (player != null) {
-            actions.claim(player, kit);
+            claimOrPreview(player, kit);
         }
     }
 
@@ -177,4 +177,12 @@ public class KitCommand extends AbstractCommand {
     private List<String> onlineNames() {
         return Bukkit.getOnlinePlayers().stream().map(Player::getName).collect(Collectors.toList());
     }
+    private void claimOrPreview(Player player, Kit kit) {
+        if (kit.getPrice() > 0) {
+            state.openPreview(player, kit.getId());
+        } else {
+            actions.claim(player, kit);
+        }
+    }
+
 }

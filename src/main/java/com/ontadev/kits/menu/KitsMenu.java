@@ -147,7 +147,29 @@ public class KitsMenu extends AbstractMenu {
         put(items, cfg.getClose(), size, null, (p, e) -> p.closeInventory());
         put(items, cfg.getInfo(), size, null, null);
 
+        List<String> groups = new ArrayList<>();
+        groups.add("");
+        eligibleKits(player).stream().map(Kit::getGroup).filter(group -> !group.isBlank())
+                .distinct().sorted(String.CASE_INSENSITIVE_ORDER).forEach(groups::add);
+
+        String selected = state.group(player.getUniqueId());
+        if (!groups.contains(selected)) {
+            state.setGroup(player.getUniqueId(), "");
+            selected = "";
+        }
+        if (groups.size() > 1) {
+            int next = (groups.indexOf(selected) + 1) % groups.size();
+            put(items, cfg.getGroups(), size, Placeholders.of("group", selected.isEmpty() ? "Все" : selected),
+                    (p, event) -> {
+                        boolean reset = event instanceof org.bukkit.event.inventory.InventoryClickEvent
+                                && ((org.bukkit.event.inventory.InventoryClickEvent) event).isRightClick();
+                        state.setGroup(p.getUniqueId(), reset ? "" : groups.get(next));
+                        state.openMain(p);
+                    });
+        }
+
         if (admin) {
+            put(items, cfg.getModules(), size, null, (p, e) -> state.openSettings(p));
             put(items, cfg.getAdminCreate(), size, null, (p, e) -> promptCreate(p));
         }
 
@@ -159,6 +181,9 @@ public class KitsMenu extends AbstractMenu {
         KitState kitState = kitService.stateOf(player, kit);
 
         List<String> lines = new ArrayList<>(loreFor(kitState).getRawMessage());
+        if (kit.getPrice() > 0) {
+            lines.add("<gray>Цена: <#FBBF24>" + kit.getPrice());
+        }
         if (admin) {
             lines.addAll(cfg.getLore().getAdminFooter().getRawMessage());
         }
@@ -171,8 +196,15 @@ public class KitsMenu extends AbstractMenu {
         ItemModel model = ItemModel.of(stack);
 
         model.onInteraction((p, e) -> {
-            if (kitService.get(kit.getId()) == null) return;
-            actions.claim(p, kit);
+            Kit current = kitService.get(kit.getId());
+            if (current == null) {
+                return;
+            }
+            if (current.getPrice() > 0) {
+                state.openPreview(p, current.getId());
+                return;
+            }
+            actions.claim(p, current);
             state.refresh(p);
         }, InteractionType.LEFT_CLICK);
 
@@ -243,6 +275,17 @@ public class KitsMenu extends AbstractMenu {
     }
 
     private List<Kit> visibleKits(Player player) {
+        List<Kit> kits = eligibleKits(player);
+        String group = state.group(player.getUniqueId());
+        if (group.isEmpty()
+                || kits.stream().noneMatch(kit -> group.equals(kit.getGroup()))) {
+            return kits;
+        }
+        kits.removeIf(kit -> !group.equals(kit.getGroup()));
+        return kits;
+    }
+
+    private List<Kit> eligibleKits(Player player) {
         boolean admin = player.hasPermission("kits.admin");
         boolean showLocked = menuConfig.getMain().isShowLocked();
 

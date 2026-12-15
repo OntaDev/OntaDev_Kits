@@ -19,6 +19,7 @@ import com.ontadev.libs.message.Message;
 import com.ontadev.libs.message.Placeholders;
 import com.ontadev.libs.player.PlayerSnapshot;
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
@@ -27,9 +28,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Предпросмотр набора. Слоты брони, рук и сетки берутся из menu.yml (preview.slots).
- */
 @Menu
 public class KitPreviewMenu extends AbstractMenu {
 
@@ -110,8 +108,17 @@ public class KitPreviewMenu extends AbstractMenu {
         }
 
         Placeholders ph = kitPlaceholders.of(player, kit);
-        put(items, cfg.getClaim(), ph, (p, e) -> {
-            actions.claim(p, kit);
+        ItemTemplate claim = kit.getPrice() <= 0 ? cfg.getClaim()
+                : new ItemTemplate(Material.GOLD_INGOT, "<#FBBF24>Купить за " + kit.getPrice(), cfg.getClaim().getSlot(),
+                        "<#CBD5E1>Будет списана игровая валюта.");
+        double shownPrice = kit.getPrice();
+        put(items, claim, ph, (p, e) -> {
+            Kit current = kitService.get(kit.getId());
+            if (current != kit || Double.compare(current.getPrice(), shownPrice) != 0) {
+                state.openPreview(p, kit.getId());
+                return;
+            }
+            actions.claim(p, current);
             state.refresh(p);
         });
 
